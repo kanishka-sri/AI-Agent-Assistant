@@ -1,4 +1,6 @@
 
+from google.genai import types
+
 from tools import (
     add_numbers,
     multiply_numbers,
@@ -8,10 +10,25 @@ from tools import (
 )
 
 
-def create_memory(client):
+def create_memory(client, previous_messages=None):
+
+    history = []
+
+    if previous_messages:
+        for message in previous_messages:
+            role = "user" if message["role"] == "user" else "model"
+
+            history.append(
+                types.Content(
+                    role=role,
+                    parts=[types.Part.from_text(text=message["content"])]
+                )
+            )
 
     chat = client.chats.create(
         model="gemini-3.5-flash-lite",
+
+        history=history,
 
         config={
             "system_instruction": """
@@ -40,18 +57,16 @@ def create_memory(client):
             - multiply_numbers: Multiply two numbers.
             - divide_numbers: Divide two numbers.
             - get_country_info: Retrieve country information
-              such as capital, population, region and currency
               using an external REST API.
 
             TOOL RULES:
             - Use calculator tools for mathematical calculations.
-            - Use get_country_info for country information requests.
+            - Use get_country_info for country information.
             - Do not invent API results.
-            - If a tool returns an error, explain it clearly.
+            - Explain tool errors clearly.
 
             MEMORY:
-            Remember information shared earlier in the
-            current conversation.
+            Remember previous messages in the current conversation.
 
             SAFETY:
             - Never invent calculation results.

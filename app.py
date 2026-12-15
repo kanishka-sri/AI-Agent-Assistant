@@ -3,11 +3,14 @@ import streamlit as st
 import uuid
 
 from agent import create_agent_session, run_agent
-
-
-# ==========================================
-# PAGE CONFIGURATION
-# ==========================================
+from database import (
+    initialize_database,
+    save_chat,
+    save_message,
+    get_all_chats,
+    get_messages,
+    delete_chat
+)
 
 st.set_page_config(
     page_title="AI Agent Assistant",
@@ -15,51 +18,39 @@ st.set_page_config(
     layout="wide"
 )
 
+# Initialize SQLite database
+initialize_database()
 
-# ==========================================
-# CUSTOM CSS
-# ==========================================
-
+# Styling
 st.markdown("""
 <style>
-
 .main {
     background-color: #0e1117;
 }
-
 .block-container {
     padding-top: 2rem;
     max-width: 1100px;
 }
-
 [data-testid="stSidebar"] {
     background-color: #151923;
 }
-
 .stChatMessage {
     border-radius: 12px;
 }
-
 .stButton button {
     border-radius: 10px;
     width: 100%;
     font-weight: 500;
 }
-
 h1 {
     font-weight: 700;
 }
-
 </style>
 """, unsafe_allow_html=True)
 
 
-# ==========================================
-# SESSION INITIALIZATION
-# ==========================================
-
+# Create a new chat
 def create_new_chat():
-
     chat_id = str(uuid.uuid4())
 
     st.session_state.chats[chat_id] = {
@@ -68,38 +59,52 @@ def create_new_chat():
         "agent": create_agent_session()
     }
 
+    save_chat(chat_id, "New Chat")
     st.session_state.active_chat = chat_id
 
 
+# Load existing conversations from SQLite
 if "chats" not in st.session_state:
 
     st.session_state.chats = {}
 
-    create_new_chat()
+    saved_chats = get_all_chats()
+
+    for chat_id, title in saved_chats:
+
+        messages = [
+            {"role": role, "content": content}
+            for role, content in get_messages(chat_id)
+        ]
+
+        st.session_state.chats[chat_id] = {
+            "title": title,
+            "messages": messages,
+            "agent": create_agent_session(messages)
+        }
+
+    if st.session_state.chats:
+        st.session_state.active_chat = next(
+            iter(st.session_state.chats)
+        )
+    else:
+        create_new_chat()
 
 
+# Example prompt state
 if "pending_prompt" not in st.session_state:
-
     st.session_state.pending_prompt = None
 
 
-# ==========================================
-# SIDEBAR
-# ==========================================
-
+# Sidebar
 with st.sidebar:
 
     st.title("🤖 AI Assistant")
-
     st.caption("Powered by Google Gemini")
 
     st.divider()
 
-    if st.button(
-        "＋ New Chat",
-        use_container_width=True
-    ):
-
+    if st.button("＋ New Chat", use_container_width=True):
         create_new_chat()
         st.rerun()
 
@@ -107,38 +112,31 @@ with st.sidebar:
 
     st.subheader("Recent Chats")
 
-    chat_items = list(st.session_state.chats.items())
-
-    for chat_id, chat in reversed(chat_items):
+    for chat_id, chat in reversed(
+        list(st.session_state.chats.items())
+    ):
 
         col1, col2 = st.columns([5, 1])
 
         with col1:
-
             if st.button(
                 chat["title"],
                 key=f"chat_{chat_id}",
                 use_container_width=True
             ):
-
                 st.session_state.active_chat = chat_id
                 st.rerun()
 
         with col2:
+            if st.button("🗑️", key=f"delete_{chat_id}"):
 
-            if st.button(
-                "🗑️",
-                key=f"delete_{chat_id}"
-            ):
-
+                delete_chat(chat_id)
                 del st.session_state.chats[chat_id]
 
                 if not st.session_state.chats:
-
                     create_new_chat()
 
                 elif st.session_state.active_chat == chat_id:
-
                     st.session_state.active_chat = next(
                         iter(st.session_state.chats)
                     )
@@ -147,31 +145,23 @@ with st.sidebar:
 
     st.divider()
 
-    st.caption("AI Agent Assistant")
-    st.caption("Python • Gemini • Streamlit")
+    st.caption("Python • Gemini • Streamlit • SQLite")
 
 
-# ==========================================
-# MAIN CHAT INTERFACE
-# ==========================================
-
+# Active conversation
 active_id = st.session_state.active_chat
-
 active_chat = st.session_state.chats[active_id]
 
 
+# Main page
 st.title("🤖 AI Agent Assistant")
 
 st.caption(
-    "Your intelligent assistant for calculations "
-    "and country information."
+    "Your intelligent assistant for calculations and country information."
 )
 
 
-# ==========================================
-# WELCOME SCREEN
-# ==========================================
-
+# Welcome screen
 if not active_chat["messages"]:
 
     st.markdown("### 👋 Hello! How can I help you?")
@@ -181,77 +171,61 @@ if not active_chat["messages"]:
     col1, col2, col3 = st.columns(3)
 
     with col1:
-
         if st.button("🧮 Add 100 and 200"):
-
             st.session_state.pending_prompt = "Add 100 and 200"
             st.rerun()
 
     with col2:
-
         if st.button("🌍 Capital of Japan"):
-
             st.session_state.pending_prompt = (
                 "What is the capital of Japan?"
             )
-
             st.rerun()
 
     with col3:
-
         if st.button("✖️ Multiply 25 by 8"):
-
-            st.session_state.pending_prompt = (
-                "Multiply 25 by 8"
-            )
-
+            st.session_state.pending_prompt = "Multiply 25 by 8"
             st.rerun()
 
 
-# ==========================================
-# DISPLAY CHAT HISTORY
-# ==========================================
-
+# Display conversation history
 for message in active_chat["messages"]:
 
     with st.chat_message(message["role"]):
-
         st.markdown(message["content"])
 
 
-# ==========================================
-# CHAT INPUT
-# ==========================================
-
+# Chat input
 prompt = st.chat_input("Ask me anything...")
-
 
 if st.session_state.pending_prompt:
 
     prompt = st.session_state.pending_prompt
-
     st.session_state.pending_prompt = None
 
 
-# ==========================================
-# PROCESS USER MESSAGE
-# ==========================================
-
+# Process user message
 if prompt:
 
+    # Save user message
     active_chat["messages"].append({
         "role": "user",
         "content": prompt
     })
 
+    save_message(active_id, "user", prompt)
+
+    # Update chat title
     if active_chat["title"] == "New Chat":
 
         active_chat["title"] = prompt[:30]
 
-    with st.chat_message("user"):
+        save_chat(active_id, active_chat["title"])
 
+    with st.chat_message("user"):
         st.markdown(prompt)
 
+    # Generate AI response
     with st.chat_message("assistant"):
 
         with st.spinner("Thinking..."):
@@ -263,9 +237,12 @@ if prompt:
 
             st.markdown(response)
 
+    # Save assistant response
     active_chat["messages"].append({
         "role": "assistant",
         "content": response
     })
+
+    save_message(active_id, "assistant", response)
 
     st.rerun()
